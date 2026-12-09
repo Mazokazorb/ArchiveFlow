@@ -128,6 +128,29 @@ def check_identifier_available(config_path: str, identifier: str) -> str:
         return json.dumps({"ok": False, "error": str(exc)})
 
 
+def delete_item(config_path: str, identifier: str) -> str:
+    try:
+        session = ia.get_session(config_file=config_path)
+        item = session.get_item(identifier.strip())
+        if not item.exists:
+            return json.dumps({"ok": False, "error": f"Item '{identifier}' não encontrado."})
+
+        deleted_count = 0
+        for f in item.get_files():
+            if f.source == "metadata" or f.name.endswith(("_meta.xml", "_files.xml", "_meta.sqlite")):
+                continue
+            f.delete(cascade_delete=True)
+            deleted_count += 1
+
+        return json.dumps({
+            "ok": True,
+            "identifier": identifier.strip(),
+            "deleted_files": deleted_count,
+        })
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": str(exc)})
+
+
 def _extract_identifier(raw_input: str) -> str:
     text = raw_input.strip()
     if text.startswith("http://") or text.startswith("https://"):
@@ -498,3 +521,88 @@ def fetch_user_items(config_path: str, email_or_query: str) -> str:
         return json.dumps({"ok": True, "items": items})
     except Exception as exc:
         return json.dumps({"ok": False, "error": str(exc), "items": []})
+
+
+def fetch_user_favorites_and_lists(config_path: str) -> str:
+    try:
+        session = ia.get_session(config_file=config_path)
+        favorites = []
+        lists_found = []
+
+        # 1. Try bookmarks.php?output=json (works when logged in with email/password cookies)
+        try:
+            resp = session.get("https://archive.org/bookmarks.php?output=json", timeout=15)
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, list):
+                    for entry in data[:50]:
+                        ident = entry.get("identifier") or entry.get("id") or ""
+                        if ident:
+                            favorites.append({
+                                "identifier": ident,
+                                "title": str(entry.get("title") or ident),
+                                "mediatype": str(entry.get("mediatype") or "data"),
+                                "downloads": int(entry.get("downloads") or 0),
+                                "item_size": int(entry.get("item_size") or 0),
+                                "publicdate": str(entry.get("publicdate") or "")[:10],
+                            })
+        except Exception:
+            pass
+
+        # 2. Fallback: query fav-<username> collection if bookmarks.php returned nothing
+        screenname = ""
+        try:
+            cp = configparser.ConfigParser()
+            cp.read(config_path, encoding="utf-8")
+            raw_user = cp.get("cookies", "logged-in-user", fallback="").strip()
+            if not raw_user:
+                raw_user = cp.get("general", "screenname", fallback="").strip()
+            screenname = raw_user.split("@")[0] if raw_user else ""
+        except Exception:
+            pass
+
+        if not favorites and screenname:
+            try:
+                search = session.search_items(
+                    f'collection:"fav-{screenname}"',
+                    fields=["identifier", "title", "mediatype", "downloads", "item_size", "publicdate"],
+                    params={"rows": 50},
+                )
+                for row in search:
+                    favorites.append({
+                        "identifier": row.get("identifier", ""),
+                        "title": row.get("title", row.get("identifier", "")),
+                        "mediatype": row.get("mediatype", "data"),
+                        "downloads": int(row.get("downloads", 0) or 0),
+                        "item_size": int(row.get("item_size", 0) or 0),
+                        "publicdate": str(row.get("publicdate", "") or "")[:10],
+                    })
+                    if len(favorites) >= 50:
+                        break
+            except Exception:
+                pass
+
+        # 3. Try Simple Lists API for user lists
+        if screenname:
+            try:
+                lresp = session.get(f"https://archive.org/services/users/{urllib.parse.quote(screenname)}/lists", timeout=15)
+                if lresp.status_code == 200:
+                    ldata = lresp.json()
+                    raw_lists = ldata.get("value", []) if isinstance(ldata, dict) else ldata
+                    if isinstance(raw_lists, list):
+                        for lst in raw_lists[:30]:
+                            lists_found.append({
+                                "list_id": str(lst.get("list_id") or lst.get("id") or ""),
+                                "name": str(lst.get("list_name") or lst.get("name") or "Lista"),
+                                "count": int(lst.get("member_count") or lst.get("count") or 0),
+                            })
+            except Exception:
+                pass
+
+        return json.dumps({
+            "ok": True,
+            "favorites": favorites,
+            "lists": lists_found,
+        })
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": str(exc), "favorites": [], "lists": []})

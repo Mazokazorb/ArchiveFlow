@@ -42,6 +42,12 @@ data class ArchiveItemFilesResult(
     val files: List<ArchiveRemoteFile>
 )
 
+data class ArchiveUserList(
+    val listId: String,
+    val name: String,
+    val count: Int
+)
+
 data class UploadMetadata(
     val identifier: String,
     val isExistingItem: Boolean = false,

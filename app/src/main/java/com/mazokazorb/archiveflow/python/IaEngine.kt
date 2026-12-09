@@ -6,6 +6,7 @@ import com.mazokazorb.archiveflow.data.AccountState
 import com.mazokazorb.archiveflow.data.ArchiveItemFilesResult
 import com.mazokazorb.archiveflow.data.ArchiveItemSummary
 import com.mazokazorb.archiveflow.data.ArchiveRemoteFile
+import com.mazokazorb.archiveflow.data.ArchiveUserList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -84,6 +85,17 @@ class IaEngine(context: Context) {
                 Result.success(!obj.optBoolean("exists", false))
             } else {
                 Result.failure(Exception(obj.optString("error", "Erro ao verificar identificador")))
+            }
+        }
+
+    suspend fun deleteItem(identifier: String): Result<Int> =
+        withContext(Dispatchers.IO) {
+            val raw = module.callAttr("delete_item", configPath, identifier).toString()
+            val obj = JSONObject(raw)
+            if (obj.optBoolean("ok", false)) {
+                Result.success(obj.optInt("deleted_files", 0))
+            } else {
+                Result.failure(Exception(obj.optString("error", "Não foi possível excluir o item.")))
             }
         }
 
@@ -181,5 +193,42 @@ class IaEngine(context: Context) {
                 )
             }
             Result.success(items)
+        }
+
+    suspend fun fetchUserFavoritesAndLists(): Result<Pair<List<ArchiveItemSummary>, List<ArchiveUserList>>> =
+        withContext(Dispatchers.IO) {
+            val raw = module.callAttr("fetch_user_favorites_and_lists", configPath).toString()
+            val obj = JSONObject(raw)
+            if (!obj.optBoolean("ok", false)) {
+                return@withContext Result.failure(Exception(obj.optString("error", "Falha ao carregar favoritos.")))
+            }
+            val favArr = obj.getJSONArray("favorites")
+            val favs = mutableListOf<ArchiveItemSummary>()
+            for (i in 0 until favArr.length()) {
+                val r = favArr.getJSONObject(i)
+                favs.add(
+                    ArchiveItemSummary(
+                        identifier = r.getString("identifier"),
+                        title = r.optString("title", r.getString("identifier")),
+                        mediatype = r.optString("mediatype", "data"),
+                        downloads = r.optInt("downloads", 0),
+                        itemSizeBytes = r.optLong("item_size", 0L),
+                        publicDate = r.optString("publicdate", "")
+                    )
+                )
+            }
+            val listArr = obj.getJSONArray("lists")
+            val lists = mutableListOf<ArchiveUserList>()
+            for (i in 0 until listArr.length()) {
+                val l = listArr.getJSONObject(i)
+                lists.add(
+                    ArchiveUserList(
+                        listId = l.optString("list_id", ""),
+                        name = l.optString("name", "Lista"),
+                        count = l.optInt("count", 0)
+                    )
+                )
+            }
+            Result.success(favs to lists)
         }
 }

@@ -41,11 +41,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _userItems = MutableStateFlow<List<ArchiveItemSummary>>(emptyList())
     val userItems: StateFlow<List<ArchiveItemSummary>> = _userItems.asStateFlow()
 
+    private val _userFavorites = MutableStateFlow<List<ArchiveItemSummary>>(emptyList())
+    val userFavorites: StateFlow<List<ArchiveItemSummary>> = _userFavorites.asStateFlow()
+
+    private val _userLists = MutableStateFlow<List<ArchiveUserList>>(emptyList())
+    val userLists: StateFlow<List<ArchiveUserList>> = _userLists.asStateFlow()
+
     private val _itemsLoading = MutableStateFlow(false)
     val itemsLoading: StateFlow<Boolean> = _itemsLoading.asStateFlow()
 
     private val _itemsError = MutableStateFlow<String?>(null)
     val itemsError: StateFlow<String?> = _itemsError.asStateFlow()
+
+    private val _actionMessage = MutableStateFlow<String?>(null)
+    val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
     private val _preselectedExistingId = MutableStateFlow<String?>(null)
     val preselectedExistingId: StateFlow<String?> = _preselectedExistingId.asStateFlow()
@@ -71,10 +80,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _account.value = engine.checkSession()
             _isCheckingSession.value = false
-            if (_account.value.authenticated && _account.value.email.contains("@")) {
-                loadUserItems(_account.value.email)
+            if (_account.value.authenticated) {
+                if (_account.value.email.contains("@")) {
+                    loadUserItems(_account.value.email)
+                }
+                loadFavoritesAndLists()
             }
         }
+    }
+
+    fun clearActionMessage() {
+        _actionMessage.value = null
     }
 
     fun selectExistingItemForUpload(identifier: String) {
@@ -119,6 +135,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun deleteItem(identifier: String) {
+        viewModelScope.launch {
+            _itemsLoading.value = true
+            engine.deleteItem(identifier)
+                .onSuccess { count ->
+                    _userItems.value = _userItems.value.filterNot { it.identifier == identifier }
+                    _actionMessage.value = "$count arquivo(s) removido(s) de $identifier."
+                }
+                .onFailure { err ->
+                    _actionMessage.value = "Erro ao excluir: ${err.message}"
+                }
+            _itemsLoading.value = false
+        }
+    }
+
+    fun loadFavoritesAndLists() {
+        viewModelScope.launch {
+            engine.fetchUserFavoritesAndLists()
+                .onSuccess { (favs, lists) ->
+                    _userFavorites.value = favs
+                    _userLists.value = lists
+                }
+        }
+    }
+
     fun loginWithEmail(email: String, password: String) {
         viewModelScope.launch {
             _loginLoading.value = true
@@ -127,6 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { state ->
                     _account.value = state
                     if (state.email.contains("@")) loadUserItems(state.email)
+                    loadFavoritesAndLists()
                 }
                 .onFailure { err ->
                     _loginError.value = err.message ?: "Não foi possível entrar."
@@ -143,6 +185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { state ->
                     _account.value = state
                     if (state.email.contains("@")) loadUserItems(state.email)
+                    loadFavoritesAndLists()
                 }
                 .onFailure { err ->
                     _loginError.value = err.message ?: "Chaves inválidas."
@@ -156,6 +199,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             engine.logout()
             _account.value = AccountState(authenticated = false)
             _userItems.value = emptyList()
+            _userFavorites.value = emptyList()
+            _userLists.value = emptyList()
             _downloadItemResult.value = null
         }
     }

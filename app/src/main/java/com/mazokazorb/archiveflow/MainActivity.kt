@@ -53,8 +53,11 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
     val activeJobs by vm.activeJobs.collectAsStateWithLifecycle()
     val historyJobs by vm.historyJobs.collectAsStateWithLifecycle()
     val userItems by vm.userItems.collectAsStateWithLifecycle()
+    val userFavorites by vm.userFavorites.collectAsStateWithLifecycle()
+    val userLists by vm.userLists.collectAsStateWithLifecycle()
     val itemsLoading by vm.itemsLoading.collectAsStateWithLifecycle()
     val itemsError by vm.itemsError.collectAsStateWithLifecycle()
+    val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
     val preselectedExistingId by vm.preselectedExistingId.collectAsStateWithLifecycle()
 
     val downloadInput by vm.downloadInput.collectAsStateWithLifecycle()
@@ -173,9 +176,14 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                 3 -> AccountScreen(
                     account = account,
                     items = userItems,
+                    favorites = userFavorites,
+                    userLists = userLists,
                     isLoading = itemsLoading,
                     errorMessage = itemsError,
+                    actionMessage = actionMessage,
+                    onClearActionMessage = vm::clearActionMessage,
                     onSearchItems = vm::loadUserItems,
+                    onRefreshFavorites = vm::loadFavoritesAndLists,
                     onUploadToExistingItem = { id ->
                         vm.selectExistingItemForUpload(id)
                         selectedTab = 0
@@ -184,6 +192,7 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                         vm.openItemForDownload(id)
                         selectedTab = 1
                     },
+                    onDeleteItem = vm::deleteItem,
                     onLogout = vm::logout
                 )
             }
