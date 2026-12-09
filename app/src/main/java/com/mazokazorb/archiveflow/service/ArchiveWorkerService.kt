@@ -68,17 +68,21 @@ class ArchiveWorkerService : Service() {
             metadata: UploadMetadata
         ) {
             val jobId = UUID.randomUUID().toString().take(8)
-            val metaObj = JSONObject().apply {
-                put("title", metadata.title.ifBlank { metadata.identifier })
-                if (metadata.description.isNotBlank()) put("description", metadata.description)
-                put("mediatype", metadata.mediatype)
-                if (metadata.collection.isNotBlank()) put("collection", metadata.collection)
-                if (metadata.subjects.isNotBlank()) {
-                    val tags = metadata.subjects.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                    put("subject", JSONArray(tags))
+            val metaObj = if (metadata.isExistingItem) {
+                JSONObject()
+            } else {
+                JSONObject().apply {
+                    put("title", metadata.title.ifBlank { metadata.identifier })
+                    if (metadata.description.isNotBlank()) put("description", metadata.description)
+                    put("mediatype", metadata.mediatype)
+                    if (metadata.collection.isNotBlank()) put("collection", metadata.collection)
+                    if (metadata.subjects.isNotBlank()) {
+                        val tags = metadata.subjects.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                        put("subject", JSONArray(tags))
+                    }
+                    if (metadata.creator.isNotBlank()) put("creator", metadata.creator)
+                    if (metadata.licenseUrl.isNotBlank()) put("licenseurl", metadata.licenseUrl)
                 }
-                if (metadata.creator.isNotBlank()) put("creator", metadata.creator)
-                if (metadata.licenseUrl.isNotBlank()) put("licenseurl", metadata.licenseUrl)
             }
 
             val intent = Intent(context, ArchiveWorkerService::class.java).apply {

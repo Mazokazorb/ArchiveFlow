@@ -50,6 +50,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _itemsError = MutableStateFlow<String?>(null)
     val itemsError: StateFlow<String?> = _itemsError.asStateFlow()
 
+    private val _preselectedExistingId = MutableStateFlow<String?>(null)
+    val preselectedExistingId: StateFlow<String?> = _preselectedExistingId.asStateFlow()
+
     val activeJobs = ArchiveWorkerService.activeJobs
     val historyJobs = ArchiveWorkerService.historyJobs
 
@@ -62,6 +65,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 loadUserItems(_account.value.email)
             }
         }
+    }
+
+    fun selectExistingItemForUpload(identifier: String) {
+        _preselectedExistingId.value = identifier
+    }
+
+    fun consumePreselectedExistingId() {
+        _preselectedExistingId.value = null
     }
 
     fun loginWithEmail(email: String, password: String) {

@@ -53,6 +53,7 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
     val userItems by vm.userItems.collectAsStateWithLifecycle()
     val itemsLoading by vm.itemsLoading.collectAsStateWithLifecycle()
     val itemsError by vm.itemsError.collectAsStateWithLifecycle()
+    val preselectedExistingId by vm.preselectedExistingId.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
 
@@ -121,8 +122,14 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
             when (selectedTab) {
                 0 -> UploadScreen(
                     pickedFiles = pickedFiles,
+                    userItems = userItems,
+                    itemsLoading = itemsLoading,
+                    userEmail = account.email,
+                    preselectedExistingId = preselectedExistingId,
                     identifierAvailable = identifierAvailable,
                     checkingIdentifier = checkingIdentifier,
+                    onConsumePreselected = vm::consumePreselectedExistingId,
+                    onRefreshUserItems = vm::loadUserItems,
                     onAddFiles = vm::addPickedUris,
                     onRemoveFile = vm::removePickedFile,
                     onCheckIdentifier = vm::checkIdentifier,
@@ -143,6 +150,10 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                     isLoading = itemsLoading,
                     errorMessage = itemsError,
                     onSearchItems = vm::loadUserItems,
+                    onUploadToExistingItem = { id ->
+                        vm.selectExistingItemForUpload(id)
+                        selectedTab = 0
+                    },
                     onLogout = vm::logout
                 )
             }

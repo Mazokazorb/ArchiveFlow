@@ -187,7 +187,7 @@ def upload_item(
 ) -> str:
     cancel_event = _get_cancel_event(job_id)
     files_spec: List[Dict[str, str]] = json.loads(files_json)
-    metadata: Dict[str, Any] = json.loads(metadata_json)
+    metadata: Dict[str, Any] = json.loads(metadata_json) if metadata_json else {}
 
     total_files = len(files_spec)
     total_bytes = sum(max(0, os.path.getsize(f["path"])) for f in files_spec)
@@ -252,7 +252,8 @@ def upload_item(
                     lambda: emit("UPLOADING", f"Enviando {remote_name}..."),
                 )
                 is_last = idx == total_files
-                item_metadata = metadata if idx == 1 else None
+                # Only send metadata on first file if non-empty (preserves existing item metadata)
+                item_metadata = metadata if (idx == 1 and bool(metadata)) else None
                 item.upload(
                     {remote_name: wrapped},
                     metadata=item_metadata,
@@ -292,7 +293,7 @@ def fetch_user_items(config_path: str, email_or_query: str) -> str:
             query,
             fields=["identifier", "title", "mediatype", "downloads", "item_size", "publicdate"],
             sorts=["publicdate desc"],
-            params={"rows": 30},
+            params={"rows": 50},
         )
         items = []
         for row in search:
@@ -304,7 +305,7 @@ def fetch_user_items(config_path: str, email_or_query: str) -> str:
                 "item_size": int(row.get("item_size", 0) or 0),
                 "publicdate": str(row.get("publicdate", "") or "")[:10],
             })
-            if len(items) >= 30:
+            if len(items) >= 50:
                 break
         return json.dumps({"ok": True, "items": items})
     except Exception as exc:

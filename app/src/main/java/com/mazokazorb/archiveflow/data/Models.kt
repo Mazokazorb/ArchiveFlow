@@ -25,13 +25,14 @@ data class PickedFile(
 
 data class UploadMetadata(
     val identifier: String,
-    val title: String,
-    val description: String,
-    val mediatype: String,
-    val collection: String,
-    val subjects: String,
-    val creator: String,
-    val licenseUrl: String,
+    val isExistingItem: Boolean = false,
+    val title: String = "",
+    val description: String = "",
+    val mediatype: String = "opensource",
+    val collection: String = "opensource",
+    val subjects: String = "",
+    val creator: String = "",
+    val licenseUrl: String = "",
     val queueDerive: Boolean = true
 )
 

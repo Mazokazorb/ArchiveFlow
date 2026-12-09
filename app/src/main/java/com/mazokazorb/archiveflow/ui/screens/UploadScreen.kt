@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mazokazorb.archiveflow.data.ArchiveItemSummary
 import com.mazokazorb.archiveflow.data.PickedFile
 import com.mazokazorb.archiveflow.data.UploadMetadata
 import com.mazokazorb.archiveflow.data.formatBytes
@@ -27,15 +28,23 @@ import java.util.Locale
 @Composable
 fun UploadScreen(
     pickedFiles: List<PickedFile>,
+    userItems: List<ArchiveItemSummary>,
+    itemsLoading: Boolean,
+    userEmail: String,
+    preselectedExistingId: String?,
     identifierAvailable: Boolean?,
     checkingIdentifier: Boolean,
+    onConsumePreselected: () -> Unit,
+    onRefreshUserItems: (String) -> Unit,
     onAddFiles: (List<Uri>) -> Unit,
     onRemoveFile: (Uri) -> Unit,
     onCheckIdentifier: (String) -> Unit,
     onIdentifierChanged: () -> Unit,
     onStartUpload: (UploadMetadata) -> Unit
 ) {
+    var isExistingMode by remember { mutableStateOf(false) }
     var identifier by remember { mutableStateOf("") }
+    var existingMenuExpanded by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var mediatype by remember { mutableStateOf("opensource") }
@@ -46,6 +55,15 @@ fun UploadScreen(
     var selectedLicenseLabel by remember { mutableStateOf("Sem licença específica") }
     var selectedLicenseUrl by remember { mutableStateOf("") }
     var queueDerive by remember { mutableStateOf(true) }
+
+    LaunchedEffect(preselectedExistingId) {
+        if (!preselectedExistingId.isNullOrBlank()) {
+            isExistingMode = true
+            identifier = preselectedExistingId
+            onCheckIdentifier(preselectedExistingId)
+            onConsumePreselected()
+        }
+    }
 
     val mediaTypes = listOf(
         "opensource" to "Software / Geral",
@@ -88,6 +106,34 @@ fun UploadScreen(
             fontWeight = FontWeight.Bold
         )
 
+        // Seletor de modo: Novo item vs Item existente
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            SegmentedButton(
+                selected = !isExistingMode,
+                onClick = {
+                    isExistingMode = false
+                    onIdentifierChanged()
+                },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+            ) {
+                Text("Criar novo item")
+            }
+            SegmentedButton(
+                selected = isExistingMode,
+                onClick = {
+                    isExistingMode = true
+                    onIdentifierChanged()
+                    if (userItems.isEmpty() && userEmail.contains("@")) {
+                        onRefreshUserItems(userEmail)
+                    }
+                },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+            ) {
+                Text("Item existente")
+            }
+        }
+
+        // Card de Arquivos
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -155,173 +201,265 @@ fun UploadScreen(
             }
         }
 
+        // Card de Destino / Metadados
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Detalhes do Item", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = if (isExistingMode) "Item de Destino na Sua Conta" else "Detalhes do Item",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
 
-                OutlinedTextField(
-                    value = identifier,
-                    onValueChange = {
-                        identifier = it
-                        onIdentifierChanged()
-                    },
-                    label = { Text("Identificador único (URL no Archive.org)") },
-                    placeholder = { Text("ex: meu-backup-2026") },
-                    supportingText = {
-                        when {
-                            checkingIdentifier -> Text("Verificando disponibilidade...")
-                            identifierAvailable == true -> Text("Identificador disponível!", color = MaterialTheme.colorScheme.primary)
-                            identifierAvailable == false -> Text("Item já existe (arquivos serão adicionados a ele).", color = MaterialTheme.colorScheme.secondary)
-                            else -> Text("archive.org/details/${identifierClean.ifBlank { "..." }}")
-                        }
-                    },
-                    trailingIcon = {
-                        Row {
-                            IconButton(onClick = {
-                                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.getDefault()).format(Date())
-                                val base = title.ifBlank { "item" }
-                                    .lowercase()
-                                    .replace(Regex("[^a-z0-9]+"), "-")
-                                    .trim('-')
-                                    .take(24)
-                                identifier = "$base-$stamp"
+                if (isExistingMode) {
+                    ExposedDropdownMenuBox(
+                        expanded = existingMenuExpanded,
+                        onExpandedChange = { existingMenuExpanded = it }
+                    ) {
+                        OutlinedTextField(
+                            value = identifier,
+                            onValueChange = {
+                                identifier = it
                                 onIdentifierChanged()
-                            }) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Gerar ID")
-                            }
-                            IconButton(
-                                onClick = { if (identifierClean.isNotBlank()) onCheckIdentifier(identifierClean) },
-                                enabled = identifierClean.isNotBlank() && !checkingIdentifier
-                            ) {
-                                Icon(Icons.Rounded.Verified, contentDescription = "Verificar disponibilidade")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Título") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Descrição") },
-                    minLines = 3,
-                    maxLines = 5,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text("Tipo de mídia", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    mediaTypes.forEach { (key, label) ->
-                        FilterChip(
-                            selected = mediatype == key,
-                            onClick = {
-                                mediatype = key
-                                collection = when (key) {
-                                    "audio" -> "opensource_audio"
-                                    "movies" -> "opensource_movies"
-                                    "texts" -> "opensource"
-                                    "image" -> "community_images"
-                                    else -> "opensource"
+                            },
+                            label = { Text("Selecionar ou digitar identificador") },
+                            placeholder = { Text("Toque para escolher um item seu") },
+                            trailingIcon = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (itemsLoading) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    } else if (userEmail.contains("@")) {
+                                        IconButton(onClick = { onRefreshUserItems(userEmail) }) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = "Atualizar itens")
+                                        }
+                                    }
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = existingMenuExpanded)
                                 }
                             },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = collection,
-                        onValueChange = { collection = it },
-                        label = { Text("Coleção") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = creator,
-                        onValueChange = { creator = it },
-                        label = { Text("Criador") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                OutlinedTextField(
-                    value = subjects,
-                    onValueChange = { subjects = it },
-                    label = { Text("Tags (separadas por vírgula)") },
-                    placeholder = { Text("backup, android, arquivo") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                ExposedDropdownMenuBox(
-                    expanded = licenseExpanded,
-                    onExpandedChange = { licenseExpanded = it }
-                ) {
-                    OutlinedTextField(
-                        value = selectedLicenseLabel,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Licença") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = licenseExpanded) },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = licenseExpanded,
-                        onDismissRequest = { licenseExpanded = false }
-                    ) {
-                        licenses.forEach { (label, url) ->
-                            DropdownMenuItem(
-                                text = { Text(label) },
-                                onClick = {
-                                    selectedLicenseLabel = label
-                                    selectedLicenseUrl = url
-                                    licenseExpanded = false
+                            supportingText = {
+                                when {
+                                    checkingIdentifier -> Text("Verificando item no Archive.org...")
+                                    identifierAvailable == false -> Text("Item encontrado! Novos arquivos serão adicionados.", color = MaterialTheme.colorScheme.primary)
+                                    identifierAvailable == true -> Text("Atenção: este identificador ainda não existe.", color = MaterialTheme.colorScheme.error)
+                                    else -> Text("Os metadados originais do item serão preservados.")
                                 }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = existingMenuExpanded && userItems.isNotEmpty(),
+                            onDismissRequest = { existingMenuExpanded = false }
+                        ) {
+                            userItems.forEach { item ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = item.title,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${item.identifier} • ${item.mediatype}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        identifier = item.identifier
+                                        existingMenuExpanded = false
+                                        onCheckIdentifier(item.identifier)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Processamento automático (Derive)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Atualiza miniaturas e formatos derivados após adicionar os arquivos",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = queueDerive, onCheckedChange = { queueDerive = it })
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = identifier,
+                        onValueChange = {
+                            identifier = it
+                            onIdentifierChanged()
+                        },
+                        label = { Text("Identificador único (URL no Archive.org)") },
+                        placeholder = { Text("ex: meu-backup-2026") },
+                        supportingText = {
+                            when {
+                                checkingIdentifier -> Text("Verificando disponibilidade...")
+                                identifierAvailable == true -> Text("Identificador disponível!", color = MaterialTheme.colorScheme.primary)
+                                identifierAvailable == false -> Text("Item já existe (use 'Item existente' ou outro nome).", color = MaterialTheme.colorScheme.secondary)
+                                else -> Text("archive.org/details/${identifierClean.ifBlank { "..." }}")
+                            }
+                        },
+                        trailingIcon = {
+                            Row {
+                                IconButton(onClick = {
+                                    val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.getDefault()).format(Date())
+                                    val base = title.ifBlank { "item" }
+                                        .lowercase()
+                                        .replace(Regex("[^a-z0-9]+"), "-")
+                                        .trim('-')
+                                        .take(24)
+                                    identifier = "$base-$stamp"
+                                    onIdentifierChanged()
+                                }) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "Gerar ID")
+                                }
+                                IconButton(
+                                    onClick = { if (identifierClean.isNotBlank()) onCheckIdentifier(identifierClean) },
+                                    enabled = identifierClean.isNotBlank() && !checkingIdentifier
+                                ) {
+                                    Icon(Icons.Rounded.Verified, contentDescription = "Verificar disponibilidade")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Título") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        label = { Text("Descrição") },
+                        minLines = 3,
+                        maxLines = 5,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text("Tipo de mídia", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        mediaTypes.forEach { (key, label) ->
+                            FilterChip(
+                                selected = mediatype == key,
+                                onClick = {
+                                    mediatype = key
+                                    collection = when (key) {
+                                        "audio" -> "opensource_audio"
+                                        "movies" -> "opensource_movies"
+                                        "texts" -> "opensource"
+                                        "image" -> "community_images"
+                                        else -> "opensource"
+                                    }
+                                },
+                                label = { Text(label) }
                             )
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Processamento automático (Derive)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text(
-                            "Gera miniaturas e formatos derivados no servidor após o envio",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = collection,
+                            onValueChange = { collection = it },
+                            label = { Text("Coleção") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = creator,
+                            onValueChange = { creator = it },
+                            label = { Text("Criador") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    Switch(checked = queueDerive, onCheckedChange = { queueDerive = it })
+
+                    OutlinedTextField(
+                        value = subjects,
+                        onValueChange = { subjects = it },
+                        label = { Text("Tags (separadas por vírgula)") },
+                        placeholder = { Text("backup, android, arquivo") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    ExposedDropdownMenuBox(
+                        expanded = licenseExpanded,
+                        onExpandedChange = { licenseExpanded = it }
+                    ) {
+                        OutlinedTextField(
+                            value = selectedLicenseLabel,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Licença") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = licenseExpanded) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = licenseExpanded,
+                            onDismissRequest = { licenseExpanded = false }
+                        ) {
+                            licenses.forEach { (label, url) ->
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    onClick = {
+                                        selectedLicenseLabel = label
+                                        selectedLicenseUrl = url
+                                        licenseExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Processamento automático (Derive)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Gera miniaturas e formatos derivados no servidor após o envio",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = queueDerive, onCheckedChange = { queueDerive = it })
+                    }
                 }
             }
         }
@@ -331,7 +469,8 @@ fun UploadScreen(
                 onStartUpload(
                     UploadMetadata(
                         identifier = identifierClean,
-                        title = title.ifBlank { identifierClean },
+                        isExistingItem = isExistingMode,
+                        title = if (isExistingMode) identifierClean else title.ifBlank { identifierClean },
                         description = description,
                         mediatype = mediatype,
                         collection = collection.ifBlank { "opensource" },
@@ -354,7 +493,10 @@ fun UploadScreen(
         ) {
             Icon(Icons.Rounded.CloudUpload, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Iniciar Upload em Segundo Plano", fontWeight = FontWeight.SemiBold)
+            Text(
+                text = if (isExistingMode) "Adicionar Arquivos ao Item" else "Iniciar Upload em Segundo Plano",
+                fontWeight = FontWeight.SemiBold
+            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))
