@@ -1,0 +1,176 @@
+package com.mazokazorb.archiveflow.ui
+
+import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mazokazorb.archiveflow.data.AccountState
+import com.mazokazorb.archiveflow.data.ArchiveItemSummary
+import com.mazokazorb.archiveflow.data.PickedFile
+import com.mazokazorb.archiveflow.data.UploadMetadata
+import com.mazokazorb.archiveflow.python.IaEngine
+import com.mazokazorb.archiveflow.service.ArchiveWorkerService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val engine = IaEngine(application)
+
+    private val _account = MutableStateFlow(AccountState())
+    val account: StateFlow<AccountState> = _account.asStateFlow()
+
+    private val _isCheckingSession = MutableStateFlow(true)
+    val isCheckingSession: StateFlow<Boolean> = _isCheckingSession.asStateFlow()
+
+    private val _loginLoading = MutableStateFlow(false)
+    val loginLoading: StateFlow<Boolean> = _loginLoading.asStateFlow()
+
+    private val _loginError = MutableStateFlow<String?>(null)
+    val loginError: StateFlow<String?> = _loginError.asStateFlow()
+
+    private val _pickedFiles = MutableStateFlow<List<PickedFile>>(emptyList())
+    val pickedFiles: StateFlow<List<PickedFile>> = _pickedFiles.asStateFlow()
+
+    private val _identifierAvailable = MutableStateFlow<Boolean?>(null)
+    val identifierAvailable: StateFlow<Boolean?> = _identifierAvailable.asStateFlow()
+
+    private val _checkingIdentifier = MutableStateFlow(false)
+    val checkingIdentifier: StateFlow<Boolean> = _checkingIdentifier.asStateFlow()
+
+    private val _userItems = MutableStateFlow<List<ArchiveItemSummary>>(emptyList())
+    val userItems: StateFlow<List<ArchiveItemSummary>> = _userItems.asStateFlow()
+
+    private val _itemsLoading = MutableStateFlow(false)
+    val itemsLoading: StateFlow<Boolean> = _itemsLoading.asStateFlow()
+
+    private val _itemsError = MutableStateFlow<String?>(null)
+    val itemsError: StateFlow<String?> = _itemsError.asStateFlow()
+
+    val activeJobs = ArchiveWorkerService.activeJobs
+    val historyJobs = ArchiveWorkerService.historyJobs
+
+    init {
+        ArchiveWorkerService.refreshHistory(application)
+        viewModelScope.launch {
+            _account.value = engine.checkSession()
+            _isCheckingSession.value = false
+            if (_account.value.authenticated && _account.value.email.contains("@")) {
+                loadUserItems(_account.value.email)
+            }
+        }
+    }
+
+    fun loginWithEmail(email: String, password: String) {
+        viewModelScope.launch {
+            _loginLoading.value = true
+            _loginError.value = null
+            engine.loginWithCredentials(email, password)
+                .onSuccess { state ->
+                    _account.value = state
+                    if (state.email.contains("@")) loadUserItems(state.email)
+                }
+                .onFailure { err ->
+                    _loginError.value = err.message ?: "Não foi possível entrar."
+                }
+            _loginLoading.value = false
+        }
+    }
+
+    fun loginWithS3(accessKey: String, secretKey: String, email: String) {
+        viewModelScope.launch {
+            _loginLoading.value = true
+            _loginError.value = null
+            engine.loginWithS3Keys(accessKey, secretKey, email)
+                .onSuccess { state ->
+                    _account.value = state
+                    if (state.email.contains("@")) loadUserItems(state.email)
+                }
+                .onFailure { err ->
+                    _loginError.value = err.message ?: "Chaves inválidas."
+                }
+            _loginLoading.value = false
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            engine.logout()
+            _account.value = AccountState(authenticated = false)
+            _userItems.value = emptyList()
+        }
+    }
+
+    fun addPickedUris(uris: List<Uri>) {
+        val resolver = getApplication<Application>().contentResolver
+        val newItems = uris.mapNotNull { uri ->
+            var name = "arquivo"
+            var size = 0L
+            resolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: "arquivo"
+                    if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+                }
+            }
+            PickedFile(uri = uri, displayName = name, sizeBytes = size)
+        }
+        val existingUris = _pickedFiles.value.map { it.uri }.toSet()
+        _pickedFiles.value = _pickedFiles.value + newItems.filterNot { it.uri in existingUris }
+    }
+
+    fun removePickedFile(uri: Uri) {
+        _pickedFiles.value = _pickedFiles.value.filterNot { it.uri == uri }
+    }
+
+    fun checkIdentifier(identifier: String) {
+        if (identifier.isBlank()) {
+            _identifierAvailable.value = null
+            return
+        }
+        viewModelScope.launch {
+            _checkingIdentifier.value = true
+            engine.checkIdentifierAvailable(identifier)
+                .onSuccess { available -> _identifierAvailable.value = available }
+                .onFailure { _identifierAvailable.value = null }
+            _checkingIdentifier.value = false
+        }
+    }
+
+    fun resetIdentifierAvailability() {
+        _identifierAvailable.value = null
+    }
+
+    fun startUpload(metadata: UploadMetadata) {
+        val files = _pickedFiles.value
+        if (files.isEmpty()) return
+        ArchiveWorkerService.enqueueUpload(
+            context = getApplication(),
+            uris = files.map { it.uri },
+            names = files.map { it.displayName },
+            metadata = metadata
+        )
+        _pickedFiles.value = emptyList()
+        _identifierAvailable.value = null
+    }
+
+    fun cancelUpload(jobId: String) {
+        ArchiveWorkerService.cancelUpload(getApplication(), jobId)
+    }
+
+    fun loadUserItems(query: String) {
+        if (query.isBlank()) return
+        viewModelScope.launch {
+            _itemsLoading.value = true
+            _itemsError.value = null
+            engine.fetchUserItems(query)
+                .onSuccess { _userItems.value = it }
+                .onFailure { _itemsError.value = it.message }
+            _itemsLoading.value = false
+        }
+    }
+}

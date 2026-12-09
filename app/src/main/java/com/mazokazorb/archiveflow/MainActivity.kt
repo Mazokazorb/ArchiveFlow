@@ -1,0 +1,151 @@
+package com.mazokazorb.archiveflow
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.mazokazorb.archiveflow.ui.MainViewModel
+import com.mazokazorb.archiveflow.ui.screens.AccountScreen
+import com.mazokazorb.archiveflow.ui.screens.LoginScreen
+import com.mazokazorb.archiveflow.ui.screens.MetricsScreen
+import com.mazokazorb.archiveflow.ui.screens.UploadScreen
+import com.mazokazorb.archiveflow.ui.theme.ArchiveFlowTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            ArchiveFlowTheme {
+                ArchiveFlowRoot()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
+    val account by vm.account.collectAsStateWithLifecycle()
+    val checkingSession by vm.isCheckingSession.collectAsStateWithLifecycle()
+    val loginLoading by vm.loginLoading.collectAsStateWithLifecycle()
+    val loginError by vm.loginError.collectAsStateWithLifecycle()
+
+    val pickedFiles by vm.pickedFiles.collectAsStateWithLifecycle()
+    val identifierAvailable by vm.identifierAvailable.collectAsStateWithLifecycle()
+    val checkingIdentifier by vm.checkingIdentifier.collectAsStateWithLifecycle()
+    val activeJobs by vm.activeJobs.collectAsStateWithLifecycle()
+    val historyJobs by vm.historyJobs.collectAsStateWithLifecycle()
+    val userItems by vm.userItems.collectAsStateWithLifecycle()
+    val itemsLoading by vm.itemsLoading.collectAsStateWithLifecycle()
+    val itemsError by vm.itemsError.collectAsStateWithLifecycle()
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {}
+
+    LaunchedEffect(account.authenticated) {
+        if (account.authenticated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    if (checkingSession) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    if (!account.authenticated) {
+        LoginScreen(
+            isLoading = loginLoading,
+            errorMessage = loginError,
+            onLoginEmail = vm::loginWithEmail,
+            onLoginS3 = vm::loginWithS3
+        )
+        return
+    }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Rounded.CloudUpload, contentDescription = null) },
+                    label = { Text("Upload") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (activeJobs.isNotEmpty()) {
+                                    Badge { Text("${activeJobs.size}") }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Analytics, contentDescription = null)
+                        }
+                    },
+                    label = { Text("Métricas") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                    label = { Text("Conta") }
+                )
+            }
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.padding(innerPadding)) {
+            when (selectedTab) {
+                0 -> UploadScreen(
+                    pickedFiles = pickedFiles,
+                    identifierAvailable = identifierAvailable,
+                    checkingIdentifier = checkingIdentifier,
+                    onAddFiles = vm::addPickedUris,
+                    onRemoveFile = vm::removePickedFile,
+                    onCheckIdentifier = vm::checkIdentifier,
+                    onIdentifierChanged = vm::resetIdentifierAvailability,
+                    onStartUpload = { metadata ->
+                        vm.startUpload(metadata)
+                        selectedTab = 1
+                    }
+                )
+                1 -> MetricsScreen(
+                    activeJobs = activeJobs,
+                    historyJobs = historyJobs,
+                    onCancelJob = vm::cancelUpload
+                )
+                2 -> AccountScreen(
+                    account = account,
+                    items = userItems,
+                    isLoading = itemsLoading,
+                    errorMessage = itemsError,
+                    onSearchItems = vm::loadUserItems,
+                    onLogout = vm::logout
+                )
+            }
+        }
+    }
+}
