@@ -40,11 +40,8 @@ fun MetricsScreen(
     fun copyJobLogs(job: UploadJob) {
         val kind = if (job.direction == TransferDirection.DOWNLOAD) "Download" else "Upload"
         val header = "ArchiveFlow $kind Log | Item: ${job.identifier} | Status: ${job.status} | Arquivos: ${job.fileIndex}/${job.totalFiles} (${formatBytes(job.bytesSent)}/${formatBytes(job.totalBytes)})"
-        val body = if (job.logs.isEmpty()) job.lastMessage else job.logs.joinToString("
-")
-        clipboard.setText(AnnotatedString("$header
-
-$body"))
+        val body = if (job.logs.isEmpty()) job.lastMessage else job.logs.joinToString("\n")
+        clipboard.setText(AnnotatedString("$header\n\n$body"))
         scope.launch {
             snackbarHostState.showSnackbar("Logs copiados para a área de transferência!")
         }
@@ -228,8 +225,7 @@ $body"))
                     } else {
                         SelectionContainer {
                             Text(
-                                text = job.logs.joinToString("
-"),
+                                text = job.logs.joinToString("\n"),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }

@@ -245,10 +245,8 @@ def _format_exception_details(exc: Exception) -> str:
             parts.append(f"Resposta do servidor: {body}")
     tb = traceback.format_exc().strip()
     if tb:
-        parts.append("Traceback:
-" + tb)
-    return "
-".join(parts)
+        parts.append("Traceback:\n" + tb)
+    return "\n".join(parts)
 
 
 def upload_item(
