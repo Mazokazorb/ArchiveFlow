@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.*
@@ -22,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mazokazorb.archiveflow.ui.MainViewModel
 import com.mazokazorb.archiveflow.ui.screens.AccountScreen
+import com.mazokazorb.archiveflow.ui.screens.DownloadScreen
 import com.mazokazorb.archiveflow.ui.screens.LoginScreen
 import com.mazokazorb.archiveflow.ui.screens.MetricsScreen
 import com.mazokazorb.archiveflow.ui.screens.UploadScreen
@@ -54,6 +56,11 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
     val itemsLoading by vm.itemsLoading.collectAsStateWithLifecycle()
     val itemsError by vm.itemsError.collectAsStateWithLifecycle()
     val preselectedExistingId by vm.preselectedExistingId.collectAsStateWithLifecycle()
+
+    val downloadInput by vm.downloadInput.collectAsStateWithLifecycle()
+    val downloadItemResult by vm.downloadItemResult.collectAsStateWithLifecycle()
+    val downloadLookupLoading by vm.downloadLookupLoading.collectAsStateWithLifecycle()
+    val downloadLookupError by vm.downloadLookupError.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
 
@@ -96,6 +103,12 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Rounded.CloudDownload, contentDescription = null) },
+                    label = { Text("Baixar") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
                     icon = {
                         BadgedBox(
                             badge = {
@@ -110,8 +123,8 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                     label = { Text("Métricas") }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                     label = { Text("Conta") }
                 )
@@ -136,15 +149,28 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                     onIdentifierChanged = vm::resetIdentifierAvailability,
                     onStartUpload = { metadata ->
                         vm.startUpload(metadata)
-                        selectedTab = 1
+                        selectedTab = 2
                     }
                 )
-                1 -> MetricsScreen(
+                1 -> DownloadScreen(
+                    inputValue = downloadInput,
+                    userItems = userItems,
+                    itemResult = downloadItemResult,
+                    isLoading = downloadLookupLoading,
+                    errorMessage = downloadLookupError,
+                    onInputChange = vm::updateDownloadInput,
+                    onLookupItem = vm::lookupDownloadItem,
+                    onStartDownload = { id, title, files ->
+                        vm.startDownload(id, title, files)
+                        selectedTab = 2
+                    }
+                )
+                2 -> MetricsScreen(
                     activeJobs = activeJobs,
                     historyJobs = historyJobs,
-                    onCancelJob = vm::cancelUpload
+                    onCancelJob = vm::cancelJob
                 )
-                2 -> AccountScreen(
+                3 -> AccountScreen(
                     account = account,
                     items = userItems,
                     isLoading = itemsLoading,
@@ -153,6 +179,10 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                     onUploadToExistingItem = { id ->
                         vm.selectExistingItemForUpload(id)
                         selectedTab = 0
+                    },
+                    onDownloadFromItem = { id ->
+                        vm.openItemForDownload(id)
+                        selectedTab = 1
                     },
                     onLogout = vm::logout
                 )

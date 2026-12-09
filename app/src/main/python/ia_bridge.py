@@ -3,6 +3,8 @@ import json
 import os
 import threading
 import time
+import traceback
+import urllib.parse
 from typing import Any, Dict, List
 
 import internetarchive as ia
@@ -126,6 +128,58 @@ def check_identifier_available(config_path: str, identifier: str) -> str:
         return json.dumps({"ok": False, "error": str(exc)})
 
 
+def _extract_identifier(raw_input: str) -> str:
+    text = raw_input.strip()
+    if text.startswith("http://") or text.startswith("https://"):
+        parsed = urllib.parse.urlparse(text)
+        parts = [p for p in parsed.path.split("/") if p]
+        for marker in ("details", "download", "metadata", "compress"):
+            if marker in parts:
+                idx = parts.index(marker)
+                if idx + 1 < len(parts):
+                    return urllib.parse.unquote(parts[idx + 1])
+        if parts:
+            return urllib.parse.unquote(parts[0])
+    return text.strip("/")
+
+
+def list_item_files(config_path: str, identifier_or_url: str) -> str:
+    try:
+        identifier = _extract_identifier(identifier_or_url)
+        if not identifier:
+            return json.dumps({"ok": False, "error": "Identificador ou link inválido."})
+        session = ia.get_session(config_file=config_path) if os.path.exists(config_path) else ia.get_session()
+        item = session.get_item(identifier)
+        if not item.exists:
+            return json.dumps({"ok": False, "error": f"Item '{identifier}' não encontrado no Archive.org."})
+        title = item.metadata.get("title", identifier)
+        if isinstance(title, list) and title:
+            title = str(title[0])
+        files_out = []
+        for f in item.files:
+            name = f.get("name", "")
+            if not name:
+                continue
+            try:
+                size = int(f.get("size") or 0)
+            except (TypeError, ValueError):
+                size = 0
+            files_out.append({
+                "name": name,
+                "size": size,
+                "format": str(f.get("format") or ""),
+                "source": str(f.get("source") or ""),
+            })
+        return json.dumps({
+            "ok": True,
+            "identifier": identifier,
+            "title": str(title),
+            "files": files_out,
+        })
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": str(exc)})
+
+
 class _CancelledError(Exception):
     pass
 
@@ -143,7 +197,7 @@ class _ProgressFileWrapper:
 
     def read(self, size: int = -1):
         if self._cancel.is_set():
-            raise _CancelledError("Upload cancelado pelo usuário.")
+            raise _CancelledError("Transferência cancelada pelo usuário.")
         chunk = self._file.read(size)
         if chunk:
             now = time.monotonic()
@@ -174,6 +228,27 @@ class _ProgressFileWrapper:
 
     def close(self):
         self._file.close()
+
+
+def _format_exception_details(exc: Exception) -> str:
+    parts = [f"Exceção ({type(exc).__name__}): {exc}"]
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        status = getattr(resp, "status_code", "?")
+        body = ""
+        try:
+            body = (resp.text or "")[:1000].strip()
+        except Exception:
+            pass
+        parts.append(f"HTTP Status: {status}")
+        if body:
+            parts.append(f"Resposta do servidor: {body}")
+    tb = traceback.format_exc().strip()
+    if tb:
+        parts.append("Traceback:
+" + tb)
+    return "
+".join(parts)
 
 
 def upload_item(
@@ -227,9 +302,10 @@ def upload_item(
         callback.onProgress(json.dumps(payload))
 
     try:
-        emit("PREPARING", "Iniciando sessão autenticada com Archive.org...")
+        emit("PREPARING", f"Iniciando sessão (internetarchive {getattr(ia, '__version__', '?')})...")
         session = ia.get_session(config_file=config_path)
         item = session.get_item(identifier)
+        emit("PREPARING", f"Item '{identifier}' carregado (exists={item.exists}).")
 
         for idx, f_spec in enumerate(files_spec, start=1):
             if cancel_event.is_set():
@@ -241,7 +317,7 @@ def upload_item(
 
             tracker["current_file"] = remote_name
             tracker["file_index"] = idx
-            emit("UPLOADING", f"Enviando {remote_name} ({idx}/{total_files})...")
+            emit("UPLOADING", f"Enviando {remote_name} ({idx}/{total_files}, {f_size} bytes)...")
 
             with open(local_path, "rb") as raw_fh:
                 wrapped = _ProgressFileWrapper(
@@ -252,9 +328,8 @@ def upload_item(
                     lambda: emit("UPLOADING", f"Enviando {remote_name}..."),
                 )
                 is_last = idx == total_files
-                # Only send metadata on first file if non-empty (preserves existing item metadata)
                 item_metadata = metadata if (idx == 1 and bool(metadata)) else None
-                item.upload(
+                responses = item.upload(
                     {remote_name: wrapped},
                     metadata=item_metadata,
                     queue_derive=(queue_derive and is_last),
@@ -263,6 +338,8 @@ def upload_item(
                     retries_sleep=5,
                     verbose=False,
                 )
+                status_codes = [getattr(r, "status_code", "?") for r in (responses or [])]
+                emit("UPLOADING", f"Resposta S3 para {remote_name}: HTTP {status_codes}")
 
             tracker["completed_files_bytes"] += f_size
             tracker["bytes_sent"] = tracker["completed_files_bytes"]
@@ -275,8 +352,121 @@ def upload_item(
         emit("CANCELLED", str(exc))
         return json.dumps({"ok": False, "cancelled": True, "error": str(exc)})
     except Exception as exc:
-        emit("FAILED", f"Erro no upload: {exc}")
-        return json.dumps({"ok": False, "error": str(exc)})
+        details = _format_exception_details(exc)
+        emit("FAILED", details)
+        return json.dumps({"ok": False, "error": str(exc), "details": details})
+    finally:
+        clear_job_flag(job_id)
+
+
+def download_item_files(
+    config_path: str,
+    job_id: str,
+    identifier: str,
+    files_json: str,
+    staging_dir: str,
+    callback: Any,
+) -> str:
+    cancel_event = _get_cancel_event(job_id)
+    files_spec: List[Dict[str, Any]] = json.loads(files_json)
+    total_files = len(files_spec)
+    total_bytes = sum(max(0, int(f.get("size") or 0)) for f in files_spec)
+
+    tracker = {
+        "bytes_done": 0,
+        "completed_files_bytes": 0,
+        "ema_speed": 0.0,
+        "last_sample_time": time.monotonic(),
+        "last_sample_bytes": 0,
+        "current_file": "",
+        "file_index": 0,
+    }
+
+    def emit(status: str, message: str = ""):
+        done = tracker["bytes_done"]
+        if total_bytes > 0:
+            done = min(done, total_bytes)
+            pct = done / total_bytes * 100.0
+        else:
+            pct = (tracker["file_index"] / total_files * 100.0) if total_files > 0 else 0.0
+        speed = tracker["ema_speed"]
+        remaining = max(0, total_bytes - done) if total_bytes > 0 else 0
+        eta = int(remaining / speed) if (speed > 100 and total_bytes > 0) else -1
+        payload = {
+            "job_id": job_id,
+            "identifier": identifier,
+            "status": status,
+            "bytes_sent": done,
+            "total_bytes": total_bytes,
+            "percent": round(pct, 2),
+            "speed_bps": int(speed),
+            "eta_seconds": eta,
+            "current_file": tracker["current_file"],
+            "file_index": tracker["file_index"],
+            "total_files": total_files,
+            "message": message,
+        }
+        callback.onProgress(json.dumps(payload))
+
+    try:
+        os.makedirs(staging_dir, exist_ok=True)
+        emit("PREPARING", f"Conectando ao Archive.org para baixar {total_files} arquivo(s)...")
+        session = ia.get_session(config_file=config_path) if os.path.exists(config_path) else ia.get_session()
+
+        for idx, f_spec in enumerate(files_spec, start=1):
+            if cancel_event.is_set():
+                raise _CancelledError("Download cancelado pelo usuário.")
+
+            remote_name = f_spec["name"]
+            expected_size = max(0, int(f_spec.get("size") or 0))
+            tracker["current_file"] = remote_name
+            tracker["file_index"] = idx
+            emit("DOWNLOADING", f"Baixando {remote_name} ({idx}/{total_files})...")
+
+            safe_local_name = remote_name.replace("/", "_")
+            local_path = os.path.join(staging_dir, safe_local_name)
+            encoded_name = urllib.parse.quote(remote_name)
+            url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{encoded_name}"
+
+            with session.get(url, stream=True, timeout=(15, 60)) as resp:
+                resp.raise_for_status()
+                if expected_size == 0:
+                    expected_size = int(resp.headers.get("Content-Length") or 0)
+                with open(local_path, "wb") as out_fh:
+                    for chunk in resp.iter_content(chunk_size=65536):
+                        if cancel_event.is_set():
+                            raise _CancelledError("Download cancelado pelo usuário.")
+                        if not chunk:
+                            continue
+                        out_fh.write(chunk)
+                        n = len(chunk)
+                        tracker["bytes_done"] += n
+                        now = time.monotonic()
+                        dt = now - tracker["last_sample_time"]
+                        if dt >= 0.25:
+                            delta = tracker["bytes_done"] - tracker["last_sample_bytes"]
+                            inst_speed = delta / dt if dt > 0 else 0.0
+                            prev_speed = tracker["ema_speed"]
+                            ema = inst_speed if prev_speed <= 0 else (0.35 * inst_speed + 0.65 * prev_speed)
+                            tracker["ema_speed"] = ema
+                            tracker["last_sample_time"] = now
+                            tracker["last_sample_bytes"] = tracker["bytes_done"]
+                            emit("DOWNLOADING", f"Baixando {remote_name}...")
+
+            callback.onFileDownloaded(local_path, remote_name)
+            tracker["completed_files_bytes"] += os.path.getsize(local_path) if os.path.exists(local_path) else expected_size
+            emit("DOWNLOADING", f"Salvo em Downloads/ArchiveFlow/{identifier}/{remote_name}")
+
+        emit("COMPLETED", f"Download concluído em Downloads/ArchiveFlow/{identifier}")
+        return json.dumps({"ok": True})
+
+    except _CancelledError as exc:
+        emit("CANCELLED", str(exc))
+        return json.dumps({"ok": False, "cancelled": True, "error": str(exc)})
+    except Exception as exc:
+        details = _format_exception_details(exc)
+        emit("FAILED", details)
+        return json.dumps({"ok": False, "error": str(exc), "details": details})
     finally:
         clear_job_flag(job_id)
 

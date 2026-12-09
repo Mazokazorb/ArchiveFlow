@@ -3,7 +3,9 @@ package com.mazokazorb.archiveflow.python
 import android.content.Context
 import com.chaquo.python.Python
 import com.mazokazorb.archiveflow.data.AccountState
+import com.mazokazorb.archiveflow.data.ArchiveItemFilesResult
 import com.mazokazorb.archiveflow.data.ArchiveItemSummary
+import com.mazokazorb.archiveflow.data.ArchiveRemoteFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -16,6 +18,11 @@ class IaEngine(context: Context) {
 
     interface ProgressListener {
         fun onProgress(jsonPayload: String)
+    }
+
+    interface DownloadListener {
+        fun onProgress(jsonPayload: String)
+        fun onFileDownloaded(localPath: String, remoteName: String)
     }
 
     suspend fun checkSession(): AccountState = withContext(Dispatchers.IO) {
@@ -80,6 +87,35 @@ class IaEngine(context: Context) {
             }
         }
 
+    suspend fun listItemFiles(identifierOrUrl: String): Result<ArchiveItemFilesResult> =
+        withContext(Dispatchers.IO) {
+            val raw = module.callAttr("list_item_files", configPath, identifierOrUrl).toString()
+            val obj = JSONObject(raw)
+            if (!obj.optBoolean("ok", false)) {
+                return@withContext Result.failure(Exception(obj.optString("error", "Não foi possível listar arquivos.")))
+            }
+            val arr = obj.getJSONArray("files")
+            val files = mutableListOf<ArchiveRemoteFile>()
+            for (i in 0 until arr.length()) {
+                val f = arr.getJSONObject(i)
+                files.add(
+                    ArchiveRemoteFile(
+                        name = f.getString("name"),
+                        sizeBytes = f.optLong("size", 0L),
+                        format = f.optString("format", ""),
+                        source = f.optString("source", "")
+                    )
+                )
+            }
+            Result.success(
+                ArchiveItemFilesResult(
+                    identifier = obj.getString("identifier"),
+                    title = obj.optString("title", obj.getString("identifier")),
+                    files = files
+                )
+            )
+        }
+
     fun uploadItemBlocking(
         jobId: String,
         identifier: String,
@@ -96,6 +132,24 @@ class IaEngine(context: Context) {
             filesJson,
             metadataJson,
             queueDerive,
+            listener
+        ).toString()
+    }
+
+    fun downloadItemFilesBlocking(
+        jobId: String,
+        identifier: String,
+        filesJson: String,
+        stagingDir: String,
+        listener: DownloadListener
+    ): String {
+        return module.callAttr(
+            "download_item_files",
+            configPath,
+            jobId,
+            identifier,
+            filesJson,
+            stagingDir,
             listener
         ).toString()
     }

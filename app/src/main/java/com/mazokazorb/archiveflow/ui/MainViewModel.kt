@@ -5,10 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.mazokazorb.archiveflow.data.AccountState
-import com.mazokazorb.archiveflow.data.ArchiveItemSummary
-import com.mazokazorb.archiveflow.data.PickedFile
-import com.mazokazorb.archiveflow.data.UploadMetadata
+import com.mazokazorb.archiveflow.data.*
 import com.mazokazorb.archiveflow.python.IaEngine
 import com.mazokazorb.archiveflow.service.ArchiveWorkerService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +50,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _preselectedExistingId = MutableStateFlow<String?>(null)
     val preselectedExistingId: StateFlow<String?> = _preselectedExistingId.asStateFlow()
 
+    // Download state
+    private val _downloadInput = MutableStateFlow("")
+    val downloadInput: StateFlow<String> = _downloadInput.asStateFlow()
+
+    private val _downloadItemResult = MutableStateFlow<ArchiveItemFilesResult?>(null)
+    val downloadItemResult: StateFlow<ArchiveItemFilesResult?> = _downloadItemResult.asStateFlow()
+
+    private val _downloadLookupLoading = MutableStateFlow(false)
+    val downloadLookupLoading: StateFlow<Boolean> = _downloadLookupLoading.asStateFlow()
+
+    private val _downloadLookupError = MutableStateFlow<String?>(null)
+    val downloadLookupError: StateFlow<String?> = _downloadLookupError.asStateFlow()
+
     val activeJobs = ArchiveWorkerService.activeJobs
     val historyJobs = ArchiveWorkerService.historyJobs
 
@@ -73,6 +83,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumePreselectedExistingId() {
         _preselectedExistingId.value = null
+    }
+
+    fun openItemForDownload(identifierOrUrl: String) {
+        _downloadInput.value = identifierOrUrl
+        lookupDownloadItem(identifierOrUrl)
+    }
+
+    fun updateDownloadInput(value: String) {
+        _downloadInput.value = value
+    }
+
+    fun lookupDownloadItem(identifierOrUrl: String) {
+        if (identifierOrUrl.isBlank()) return
+        viewModelScope.launch {
+            _downloadLookupLoading.value = true
+            _downloadLookupError.value = null
+            engine.listItemFiles(identifierOrUrl)
+                .onSuccess { _downloadItemResult.value = it }
+                .onFailure {
+                    _downloadItemResult.value = null
+                    _downloadLookupError.value = it.message ?: "Erro ao buscar arquivos."
+                }
+            _downloadLookupLoading.value = false
+        }
+    }
+
+    fun startDownload(identifier: String, title: String, files: List<ArchiveRemoteFile>) {
+        if (files.isEmpty()) return
+        ArchiveWorkerService.enqueueDownload(
+            context = getApplication(),
+            identifier = identifier,
+            title = title,
+            files = files
+        )
     }
 
     fun loginWithEmail(email: String, password: String) {
@@ -112,6 +156,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             engine.logout()
             _account.value = AccountState(authenticated = false)
             _userItems.value = emptyList()
+            _downloadItemResult.value = null
         }
     }
 
@@ -169,8 +214,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _identifierAvailable.value = null
     }
 
-    fun cancelUpload(jobId: String) {
-        ArchiveWorkerService.cancelUpload(getApplication(), jobId)
+    fun cancelJob(jobId: String) {
+        ArchiveWorkerService.cancelJob(getApplication(), jobId)
     }
 
     fun loadUserItems(query: String) {

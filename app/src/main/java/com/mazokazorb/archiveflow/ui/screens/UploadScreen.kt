@@ -106,7 +106,6 @@ fun UploadScreen(
             fontWeight = FontWeight.Bold
         )
 
-        // Seletor de modo: Novo item vs Item existente
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
                 selected = !isExistingMode,
@@ -133,7 +132,6 @@ fun UploadScreen(
             }
         }
 
-        // Card de Arquivos
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -201,7 +199,6 @@ fun UploadScreen(
             }
         }
 
-        // Card de Destino / Metadados
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)

@@ -25,10 +25,10 @@ class ArchiveFlowApp : Application() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 UPLOAD_CHANNEL_ID,
-                "Uploads do ArchiveFlow",
+                "Transferências do ArchiveFlow",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Acompanhamento em segundo plano de envios para o Internet Archive"
+                description = "Acompanhamento em segundo plano de envios e downloads do Internet Archive"
             }
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(channel)

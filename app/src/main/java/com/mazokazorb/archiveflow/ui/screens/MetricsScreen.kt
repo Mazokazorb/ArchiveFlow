@@ -5,18 +5,24 @@ import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mazokazorb.archiveflow.data.*
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -26,128 +32,151 @@ fun MetricsScreen(
     onCancelJob: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var inspectedJob by remember { mutableStateOf<UploadJob?>(null) }
 
+    fun copyJobLogs(job: UploadJob) {
+        val kind = if (job.direction == TransferDirection.DOWNLOAD) "Download" else "Upload"
+        val header = "ArchiveFlow $kind Log | Item: ${job.identifier} | Status: ${job.status} | Arquivos: ${job.fileIndex}/${job.totalFiles} (${formatBytes(job.bytesSent)}/${formatBytes(job.totalBytes)})"
+        val body = if (job.logs.isEmpty()) job.lastMessage else job.logs.joinToString("
+")
+        clipboard.setText(AnnotatedString("$header
+
+$body"))
+        scope.launch {
+            snackbarHostState.showSnackbar("Logs copiados para a área de transferência!")
+        }
+    }
+
     val completedCount = historyJobs.count { it.status == UploadStatus.COMPLETED }
-    val totalUploadedBytes = historyJobs
+    val totalTransferredBytes = historyJobs
         .filter { it.status == UploadStatus.COMPLETED }
         .sumOf { it.totalBytes } + activeJobs.sumOf { it.bytesSent }
     val currentSpeedBps = activeJobs.sumOf { it.speedBps }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(vertical = 12.dp)
-    ) {
-        item {
-            Text(
-                text = "Atividade e Métricas",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-        }
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(vertical = 12.dp)
+        ) {
+            item {
+                Text(
+                    text = "Atividade e Métricas",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
 
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    MetricKpiCard(
-                        title = "Em andamento",
-                        value = "${activeJobs.size}",
-                        icon = Icons.Rounded.Sync,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricKpiCard(
-                        title = "Concluídos",
-                        value = "$completedCount",
-                        icon = Icons.Rounded.CheckCircle,
-                        modifier = Modifier.weight(1f)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        MetricKpiCard(
+                            title = "Em andamento",
+                            value = "${activeJobs.size}",
+                            icon = Icons.Rounded.Sync,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricKpiCard(
+                            title = "Concluídos",
+                            value = "$completedCount",
+                            icon = Icons.Rounded.CheckCircle,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        MetricKpiCard(
+                            title = "Velocidade atual",
+                            value = formatSpeed(currentSpeedBps),
+                            icon = Icons.Rounded.Speed,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricKpiCard(
+                            title = "Volume transferido",
+                            value = formatBytes(totalTransferredBytes),
+                            icon = Icons.Rounded.Storage,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            if (activeJobs.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Transferências ativas",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 6.dp)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    MetricKpiCard(
-                        title = "Velocidade atual",
-                        value = formatSpeed(currentSpeedBps),
-                        icon = Icons.Rounded.Speed,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricKpiCard(
-                        title = "Volume enviado",
-                        value = formatBytes(totalUploadedBytes),
-                        icon = Icons.Rounded.Storage,
-                        modifier = Modifier.weight(1f)
+                items(activeJobs, key = { it.jobId }) { job ->
+                    ActiveTransferCard(
+                        job = job,
+                        onCancel = { onCancelJob(job.jobId) },
+                        onInspect = { inspectedJob = job }
                     )
                 }
             }
-        }
 
-        if (activeJobs.isNotEmpty()) {
             item {
                 Text(
-                    text = "Uploads ativos",
+                    text = "Histórico recente",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
-            items(activeJobs, key = { it.jobId }) { job ->
-                ActiveUploadCard(
-                    job = job,
-                    onCancel = { onCancelJob(job.jobId) },
-                    onInspect = { inspectedJob = job }
-                )
-            }
-        }
 
-        item {
-            Text(
-                text = "Histórico recente",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 6.dp)
-            )
-        }
-
-        if (historyJobs.isEmpty() && activeJobs.isEmpty()) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+            if (historyJobs.isEmpty() && activeJobs.isEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            Icons.Rounded.CloudDone,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(40.dp)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Nenhum upload registrado ainda", fontWeight = FontWeight.Medium)
-                        Text(
-                            "Inicie um envio na aba Upload para acompanhar velocidade, progresso e detalhes aqui.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                Icons.Rounded.CloudDone,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text("Nenhuma transferência registrada", fontWeight = FontWeight.Medium)
+                            Text(
+                                "Inicie um upload ou download para acompanhar velocidade, progresso e logs aqui.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
-            }
-        } else {
-            items(historyJobs, key = { it.jobId }) { job ->
-                HistoryUploadCard(
-                    job = job,
-                    onOpenUrl = {
-                        val url = "https://archive.org/details/${job.identifier}"
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    },
-                    onInspect = { inspectedJob = job }
-                )
+            } else {
+                items(historyJobs, key = { it.jobId }) { job ->
+                    HistoryTransferCard(
+                        job = job,
+                        onOpenUrl = {
+                            val url = "https://archive.org/details/${job.identifier}"
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        },
+                        onCopyLogs = { copyJobLogs(job) },
+                        onInspect = { inspectedJob = job }
+                    )
+                }
             }
         }
     }
@@ -160,25 +189,50 @@ fun MetricsScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Detalhes da Execução",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Item: ${job.identifier}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                HorizontalDivider()
-                if (job.logs.isEmpty()) {
-                    Text("Sem eventos registrados.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    job.logs.takeLast(12).forEach { line ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = line,
-                            style = MaterialTheme.typography.bodySmall
+                            text = "Detalhes da Execução",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
                         )
+                        Text(
+                            text = "Item: ${job.identifier}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { copyJobLogs(job) },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copiar logs")
+                    }
+                }
+                HorizontalDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (job.logs.isEmpty()) {
+                        Text("Sem eventos registrados.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        SelectionContainer {
+                            Text(
+                                text = job.logs.joinToString("
+"),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
@@ -225,11 +279,12 @@ private fun MetricKpiCard(
 }
 
 @Composable
-private fun ActiveUploadCard(
+private fun ActiveTransferCard(
     job: UploadJob,
     onCancel: () -> Unit,
     onInspect: () -> Unit
 ) {
+    val isDownload = job.direction == TransferDirection.DOWNLOAD
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -243,7 +298,7 @@ private fun ActiveUploadCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = job.title,
+                        text = "${if (isDownload) "Download" else "Upload"} • ${job.title}",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -286,7 +341,7 @@ private fun ActiveUploadCard(
 
             if (job.currentFile.isNotBlank()) {
                 Text(
-                    text = "Enviando: ${job.currentFile}",
+                    text = "${if (isDownload) "Baixando" else "Enviando"}: ${job.currentFile}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -313,11 +368,13 @@ private fun ActiveUploadCard(
 }
 
 @Composable
-private fun HistoryUploadCard(
+private fun HistoryTransferCard(
     job: UploadJob,
     onOpenUrl: () -> Unit,
+    onCopyLogs: () -> Unit,
     onInspect: () -> Unit
 ) {
+    val isDownload = job.direction == TransferDirection.DOWNLOAD
     val (statusLabel, statusColor) = when (job.status) {
         UploadStatus.COMPLETED -> "Concluído" to MaterialTheme.colorScheme.primary
         UploadStatus.CANCELLED -> "Cancelado" to MaterialTheme.colorScheme.onSurfaceVariant
@@ -337,7 +394,7 @@ private fun HistoryUploadCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = job.title,
+                        text = "${if (isDownload) "Download" else "Upload"} • ${job.title}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -357,10 +414,32 @@ private fun HistoryUploadCard(
                 )
             }
 
+            if (job.status == UploadStatus.FAILED && job.lastMessage.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = job.lastMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
+                TextButton(onClick = onCopyLogs) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Copiar logs")
+                }
                 TextButton(onClick = onInspect) {
                     Text("Detalhes")
                 }
@@ -368,7 +447,7 @@ private fun HistoryUploadCard(
                     TextButton(onClick = onOpenUrl) {
                         Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Abrir no Archive.org")
+                        Text("Abrir")
                     }
                 }
             }

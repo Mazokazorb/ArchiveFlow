@@ -21,6 +21,8 @@ class JobHistoryRepository(context: Context) {
                     jobId = obj.getString("jobId"),
                     identifier = obj.getString("identifier"),
                     title = obj.optString("title", obj.getString("identifier")),
+                    direction = runCatching { TransferDirection.valueOf(obj.optString("direction", "UPLOAD")) }
+                        .getOrDefault(TransferDirection.UPLOAD),
                     status = runCatching { UploadStatus.valueOf(obj.getString("status")) }
                         .getOrDefault(UploadStatus.FAILED),
                     bytesSent = obj.optLong("bytesSent", 0L),
@@ -47,6 +49,7 @@ class JobHistoryRepository(context: Context) {
                 put("jobId", item.jobId)
                 put("identifier", item.identifier)
                 put("title", item.title)
+                put("direction", item.direction.name)
                 put("status", item.status.name)
                 put("bytesSent", item.bytesSent)
                 put("totalBytes", item.totalBytes)
@@ -54,7 +57,7 @@ class JobHistoryRepository(context: Context) {
                 put("totalFiles", item.totalFiles)
                 put("fileIndex", item.fileIndex)
                 put("lastMessage", item.lastMessage)
-                put("logs", JSONArray(item.logs.takeLast(40)))
+                put("logs", JSONArray(item.logs.takeLast(120)))
                 put("createdAtMillis", item.createdAtMillis)
             })
         }

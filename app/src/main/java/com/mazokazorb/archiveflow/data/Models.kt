@@ -2,10 +2,16 @@ package com.mazokazorb.archiveflow.data
 
 import android.net.Uri
 
+enum class TransferDirection {
+    UPLOAD,
+    DOWNLOAD
+}
+
 enum class UploadStatus {
     QUEUED,
     PREPARING,
     UPLOADING,
+    DOWNLOADING,
     COMPLETED,
     FAILED,
     CANCELLED
@@ -21,6 +27,19 @@ data class PickedFile(
     val uri: Uri,
     val displayName: String,
     val sizeBytes: Long
+)
+
+data class ArchiveRemoteFile(
+    val name: String,
+    val sizeBytes: Long,
+    val format: String,
+    val source: String
+)
+
+data class ArchiveItemFilesResult(
+    val identifier: String,
+    val title: String,
+    val files: List<ArchiveRemoteFile>
 )
 
 data class UploadMetadata(
@@ -40,6 +59,7 @@ data class UploadJob(
     val jobId: String,
     val identifier: String,
     val title: String,
+    val direction: TransferDirection = TransferDirection.UPLOAD,
     val status: UploadStatus = UploadStatus.QUEUED,
     val bytesSent: Long = 0L,
     val totalBytes: Long = 0L,

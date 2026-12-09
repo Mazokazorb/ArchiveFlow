@@ -28,6 +28,7 @@ fun AccountScreen(
     errorMessage: String?,
     onSearchItems: (String) -> Unit,
     onUploadToExistingItem: (String) -> Unit,
+    onDownloadFromItem: (String) -> Unit,
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -79,7 +80,7 @@ fun AccountScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Chave S3: ${account.accessKeyPreview} • v2.0.0",
+                            text = "Chave S3: ${account.accessKeyPreview} • v2.2.0",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -164,7 +165,19 @@ fun AccountScreen(
                             Icon(Icons.Rounded.OpenInNew, contentDescription = "Abrir")
                         }
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onDownloadFromItem(item.identifier) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Baixar", style = MaterialTheme.typography.labelMedium)
+                        }
                         FilledTonalButton(
                             onClick = { onUploadToExistingItem(item.identifier) },
                             shape = RoundedCornerShape(10.dp),
@@ -172,7 +185,7 @@ fun AccountScreen(
                         ) {
                             Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Enviar arquivos para este item", style = MaterialTheme.typography.labelMedium)
+                            Text("Enviar arquivos", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

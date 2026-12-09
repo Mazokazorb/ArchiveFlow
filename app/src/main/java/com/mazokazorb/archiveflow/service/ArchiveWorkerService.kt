@@ -3,17 +3,22 @@ package com.mazokazorb.archiveflow.service
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import com.mazokazorb.archiveflow.ArchiveFlowApp
 import com.mazokazorb.archiveflow.MainActivity
+import com.mazokazorb.archiveflow.data.ArchiveRemoteFile
 import com.mazokazorb.archiveflow.data.JobHistoryRepository
+import com.mazokazorb.archiveflow.data.TransferDirection
 import com.mazokazorb.archiveflow.data.UploadJob
 import com.mazokazorb.archiveflow.data.UploadMetadata
 import com.mazokazorb.archiveflow.data.UploadStatus
@@ -41,10 +46,12 @@ class ArchiveWorkerService : Service() {
 
     companion object {
         private const val ACTION_START_UPLOAD = "com.mazokazorb.archiveflow.START_UPLOAD"
+        private const val ACTION_START_DOWNLOAD = "com.mazokazorb.archiveflow.START_DOWNLOAD"
         private const val ACTION_CANCEL_JOB = "com.mazokazorb.archiveflow.CANCEL_JOB"
         private const val EXTRA_JOB_ID = "extra_job_id"
         private const val EXTRA_FILES_URIS = "extra_files_uris"
         private const val EXTRA_FILES_NAMES = "extra_files_names"
+        private const val EXTRA_DOWNLOAD_FILES_JSON = "extra_download_files_json"
         private const val EXTRA_METADATA_JSON = "extra_metadata_json"
         private const val EXTRA_QUEUE_DERIVE = "extra_queue_derive"
         private const val EXTRA_IDENTIFIER = "extra_identifier"
@@ -102,7 +109,35 @@ class ArchiveWorkerService : Service() {
             }
         }
 
-        fun cancelUpload(context: Context, jobId: String) {
+        fun enqueueDownload(
+            context: Context,
+            identifier: String,
+            title: String,
+            files: List<ArchiveRemoteFile>
+        ) {
+            val jobId = UUID.randomUUID().toString().take(8)
+            val arr = JSONArray()
+            files.forEach { f ->
+                arr.put(JSONObject().apply {
+                    put("name", f.name)
+                    put("size", f.sizeBytes)
+                })
+            }
+            val intent = Intent(context, ArchiveWorkerService::class.java).apply {
+                action = ACTION_START_DOWNLOAD
+                putExtra(EXTRA_JOB_ID, jobId)
+                putExtra(EXTRA_IDENTIFIER, identifier)
+                putExtra(EXTRA_TITLE, title.ifBlank { identifier })
+                putExtra(EXTRA_DOWNLOAD_FILES_JSON, arr.toString())
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun cancelJob(context: Context, jobId: String) {
             val intent = Intent(context, ArchiveWorkerService::class.java).apply {
                 action = ACTION_CANCEL_JOB
                 putExtra(EXTRA_JOB_ID, jobId)
@@ -128,6 +163,7 @@ class ArchiveWorkerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START_UPLOAD -> handleStartUpload(intent)
+            ACTION_START_DOWNLOAD -> handleStartDownload(intent)
             ACTION_CANCEL_JOB -> {
                 val jobId = intent.getStringExtra(EXTRA_JOB_ID) ?: return START_NOT_STICKY
                 iaEngine.cancelJob(jobId)
@@ -146,12 +182,13 @@ class ArchiveWorkerService : Service() {
         val queueDerive = intent.getBooleanExtra(EXTRA_QUEUE_DERIVE, true)
 
         acquireWakeLock()
-        startForegroundNotification("Preparando upload: $identifier", 0, true)
+        startForegroundNotification("Preparando upload: $identifier", 0, true, false)
 
         val initialJob = UploadJob(
             jobId = jobId,
             identifier = identifier,
             title = title,
+            direction = TransferDirection.UPLOAD,
             status = UploadStatus.PREPARING,
             totalFiles = uriStrings.size,
             lastMessage = "Preparando arquivos locais..."
@@ -185,7 +222,7 @@ class ArchiveWorkerService : Service() {
                     queueDerive = queueDerive,
                     listener = object : IaEngine.ProgressListener {
                         override fun onProgress(jsonPayload: String) {
-                            processProgressEvent(jsonPayload)
+                            processProgressEvent(jsonPayload, isDownload = false)
                         }
                     }
                 )
@@ -194,7 +231,7 @@ class ArchiveWorkerService : Service() {
                     job.copy(
                         status = UploadStatus.FAILED,
                         lastMessage = "Erro ao preparar arquivos: ${e.message}",
-                        logs = job.logs + "[${timestamp()}] Erro: ${e.message}"
+                        logs = job.logs + "[${timestamp()}] Erro Kotlin: ${e.stackTraceToString()}"
                     )
                 }
             } finally {
@@ -204,11 +241,101 @@ class ArchiveWorkerService : Service() {
         }
     }
 
-    private fun processProgressEvent(jsonPayload: String) {
+    private fun handleStartDownload(intent: Intent) {
+        val jobId = intent.getStringExtra(EXTRA_JOB_ID) ?: return
+        val identifier = intent.getStringExtra(EXTRA_IDENTIFIER) ?: return
+        val title = intent.getStringExtra(EXTRA_TITLE) ?: identifier
+        val filesJson = intent.getStringExtra(EXTRA_DOWNLOAD_FILES_JSON) ?: "[]"
+        val filesArr = JSONArray(filesJson)
+
+        acquireWakeLock()
+        startForegroundNotification("Preparando download: $identifier", 0, true, true)
+
+        val initialJob = UploadJob(
+            jobId = jobId,
+            identifier = identifier,
+            title = title,
+            direction = TransferDirection.DOWNLOAD,
+            status = UploadStatus.PREPARING,
+            totalFiles = filesArr.length(),
+            lastMessage = "Iniciando download..."
+        )
+        _activeJobs.update { listOf(initialJob) + it }
+
+        serviceScope.launch {
+            val stagingDir = File(cacheDir, "download_staging/$jobId").apply { mkdirs() }
+            try {
+                iaEngine.downloadItemFilesBlocking(
+                    jobId = jobId,
+                    identifier = identifier,
+                    filesJson = filesJson,
+                    stagingDir = stagingDir.absolutePath,
+                    listener = object : IaEngine.DownloadListener {
+                        override fun onProgress(jsonPayload: String) {
+                            processProgressEvent(jsonPayload, isDownload = true)
+                        }
+
+                        override fun onFileDownloaded(localPath: String, remoteName: String) {
+                            saveFileToPublicDownloads(File(localPath), identifier, remoteName)
+                            File(localPath).delete()
+                        }
+                    }
+                )
+            } catch (e: Exception) {
+                updateJob(jobId) { job ->
+                    job.copy(
+                        status = UploadStatus.FAILED,
+                        lastMessage = "Erro no download: ${e.message}",
+                        logs = job.logs + "[${timestamp()}] Erro Kotlin: ${e.stackTraceToString()}"
+                    )
+                }
+            } finally {
+                stagingDir.deleteRecursively()
+                finalizeFinishedJobs()
+            }
+        }
+    }
+
+    private fun saveFileToPublicDownloads(sourceFile: File, identifier: String, remoteName: String) {
+        if (!sourceFile.exists()) return
+        val cleanRelativeDir = if (remoteName.contains("/")) {
+            val sub = remoteName.substringBeforeLast("/")
+            "${Environment.DIRECTORY_DOWNLOADS}/ArchiveFlow/$identifier/$sub"
+        } else {
+            "${Environment.DIRECTORY_DOWNLOADS}/ArchiveFlow/$identifier"
+        }
+        val fileNameOnly = remoteName.substringAfterLast("/")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileNameOnly)
+                put(MediaStore.Downloads.RELATIVE_PATH, cleanRelativeDir)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    sourceFile.inputStream().use { input ->
+                        input.copyTo(out, bufferSize = 64 * 1024)
+                    }
+                }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+            }
+        } else {
+            val base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+            val destDir = File(base, "ArchiveFlow/$identifier").apply { mkdirs() }
+            val dest = File(destDir, fileNameOnly)
+            sourceFile.copyTo(dest, overwrite = true)
+        }
+    }
+
+    private fun processProgressEvent(jsonPayload: String, isDownload: Boolean) {
         val obj = JSONObject(jsonPayload)
         val jobId = obj.getString("job_id")
         val status = runCatching { UploadStatus.valueOf(obj.getString("status")) }
-            .getOrDefault(UploadStatus.UPLOADING)
+            .getOrDefault(if (isDownload) UploadStatus.DOWNLOADING else UploadStatus.UPLOADING)
         val bytesSent = obj.optLong("bytes_sent", 0L)
         val totalBytes = obj.optLong("total_bytes", 0L)
         val percent = obj.optDouble("percent", 0.0).toFloat()
@@ -220,8 +347,12 @@ class ArchiveWorkerService : Service() {
         val message = obj.optString("message", "")
 
         updateJob(jobId) { existing ->
-            val newLogs = if (message.isNotBlank() && existing.logs.lastOrNull()?.endsWith(message) != true) {
-                (existing.logs + "[${timestamp()}] $message").takeLast(60)
+            val newLogs = if (message.isNotBlank() && existing.logs.lastOrNull()?.endsWith(message.lines().first()) != true) {
+                val ts = timestamp()
+                val splitLines = message.lines().mapIndexed { i, line ->
+                    if (i == 0) "[$ts] $line" else "  $line"
+                }
+                (existing.logs + splitLines).takeLast(120)
             } else {
                 existing.logs
             }
@@ -235,14 +366,15 @@ class ArchiveWorkerService : Service() {
                 currentFile = currentFile,
                 fileIndex = fileIndex,
                 totalFiles = totalFiles,
-                lastMessage = message,
+                lastMessage = message.lines().firstOrNull() ?: message,
                 logs = newLogs
             )
         }
 
-        if (status == UploadStatus.UPLOADING) {
+        if (status == UploadStatus.UPLOADING || status == UploadStatus.DOWNLOADING) {
+            val verb = if (isDownload) "Baixando" else "Enviando"
             val contentText = "$currentFile • ${formatBytes(bytesSent)}/${formatBytes(totalBytes)} (${formatSpeed(speedBps)})"
-            updateNotification("Enviando ${obj.optString("identifier")}", contentText, percent.toInt(), false)
+            updateNotification("$verb ${obj.optString("identifier")}", contentText, percent.toInt(), false, isDownload)
         }
     }
 
@@ -271,17 +403,18 @@ class ArchiveWorkerService : Service() {
         }
     }
 
-    private fun startForegroundNotification(text: String, progress: Int, indeterminate: Boolean) {
+    private fun startForegroundNotification(text: String, progress: Int, indeterminate: Boolean, isDownload: Boolean) {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val icon = if (isDownload) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_upload
         val notification = NotificationCompat.Builder(this, ArchiveFlowApp.UPLOAD_CHANNEL_ID)
             .setContentTitle("ArchiveFlow em segundo plano")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(icon)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setProgress(100, progress, indeterminate)
@@ -294,17 +427,18 @@ class ArchiveWorkerService : Service() {
         }
     }
 
-    private fun updateNotification(title: String, text: String, progress: Int, indeterminate: Boolean) {
+    private fun updateNotification(title: String, text: String, progress: Int, indeterminate: Boolean, isDownload: Boolean) {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val icon = if (isDownload) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_upload
         val notification = NotificationCompat.Builder(this, ArchiveFlowApp.UPLOAD_CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(icon)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -72,7 +72,7 @@ fun LoginScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Envie e acompanhe seus arquivos no Internet Archive",
+                text = "Envie, baixe e acompanhe seus arquivos no Internet Archive",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
