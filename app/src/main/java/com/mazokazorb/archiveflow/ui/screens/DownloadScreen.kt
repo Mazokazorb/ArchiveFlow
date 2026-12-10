@@ -120,6 +120,7 @@ fun DownloadScreen(
     errorMessage: String?,
     onInputChange: (String) -> Unit,
     onLookupItem: (String) -> Unit,
+    onClearSelection: () -> Unit,
     onStartDownload: (String, String, List<ArchiveRemoteFile>) -> Unit
 ) {
     var hideSystemFiles by remember { mutableStateOf(true) }
@@ -190,6 +191,13 @@ fun DownloadScreen(
                     label = { Text("Link ou identificador") },
                     placeholder = { Text("https://archive.org/details/...") },
                     singleLine = true,
+                    trailingIcon = {
+                        if (inputValue.isNotEmpty() || itemResult != null) {
+                            IconButton(onClick = onClearSelection) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Limpar seleção")
+                            }
+                        }
+                    },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 )
@@ -207,10 +215,16 @@ fun DownloadScreen(
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(userItems.take(10), key = { it.identifier }) { item ->
-                        AssistChip(
+                        val isSelected = itemResult?.identifier == item.identifier
+                        FilterChip(
+                            selected = isSelected,
                             onClick = {
-                                onInputChange(item.identifier)
-                                onLookupItem(item.identifier)
+                                if (isSelected) {
+                                    onClearSelection()
+                                } else {
+                                    onInputChange(item.identifier)
+                                    onLookupItem(item.identifier)
+                                }
                             },
                             label = {
                                 Text(
@@ -262,16 +276,29 @@ fun DownloadScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = itemResult.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${itemResult.identifier} • ${filteredFiles.size} arquivo(s)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = itemResult.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${itemResult.identifier} • ${filteredFiles.size} arquivo(s)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = onClearSelection) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Fechar seleção")
+                            }
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),

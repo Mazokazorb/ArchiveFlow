@@ -32,6 +32,7 @@ fun AccountScreen(
     actionMessage: String?,
     onClearActionMessage: () -> Unit,
     onSearchItems: (String) -> Unit,
+    onRefreshAccount: (String) -> Unit,
     onRefreshFavorites: () -> Unit,
     onUploadToExistingItem: (String) -> Unit,
     onDownloadFromItem: (String) -> Unit,
@@ -64,11 +65,23 @@ fun AccountScreen(
             contentPadding = PaddingValues(vertical = 12.dp)
         ) {
             item {
-                Text(
-                    text = "Conta e Itens",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Conta e Itens",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FilledTonalIconButton(
+                        onClick = { onRefreshAccount(query) },
+                        enabled = !isLoading
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Atualizar conta e itens")
+                    }
+                }
             }
 
             item {
@@ -102,7 +115,7 @@ fun AccountScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Chave S3: ${account.accessKeyPreview} • v2.3.0",
+                                text = "Chave S3: ${account.accessKeyPreview} • v2.3.1",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

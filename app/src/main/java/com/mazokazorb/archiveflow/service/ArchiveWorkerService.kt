@@ -68,6 +68,17 @@ class ArchiveWorkerService : Service() {
             _historyJobs.value = JobHistoryRepository(context).loadHistory()
         }
 
+        fun deleteHistoryJob(context: Context, jobId: String) {
+            val repo = JobHistoryRepository(context)
+            repo.deleteJob(jobId)
+            _historyJobs.value = repo.loadHistory()
+        }
+
+        fun clearHistory(context: Context) {
+            JobHistoryRepository(context).clearHistory()
+            _historyJobs.value = emptyList()
+        }
+
         fun enqueueUpload(
             context: Context,
             uris: List<Uri>,

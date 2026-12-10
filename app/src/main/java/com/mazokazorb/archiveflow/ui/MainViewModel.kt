@@ -110,6 +110,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _downloadInput.value = value
     }
 
+    fun clearDownloadSelection() {
+        _downloadInput.value = ""
+        _downloadItemResult.value = null
+        _downloadLookupError.value = null
+    }
+
     fun lookupDownloadItem(identifierOrUrl: String) {
         if (identifierOrUrl.isBlank()) return
         viewModelScope.launch {
@@ -141,6 +147,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             engine.deleteItem(identifier)
                 .onSuccess { count ->
                     _userItems.value = _userItems.value.filterNot { it.identifier == identifier }
+                    _userFavorites.value = _userFavorites.value.filterNot { it.identifier == identifier }
                     _actionMessage.value = "$count arquivo(s) removido(s) de $identifier."
                 }
                 .onFailure { err ->
@@ -261,6 +268,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelJob(jobId: String) {
         ArchiveWorkerService.cancelJob(getApplication(), jobId)
+    }
+
+    fun deleteHistoryJob(jobId: String) {
+        ArchiveWorkerService.deleteHistoryJob(getApplication(), jobId)
+    }
+
+    fun clearHistory() {
+        ArchiveWorkerService.clearHistory(getApplication())
+    }
+
+    fun refreshAccountData(currentQuery: String) {
+        val effectiveQuery = currentQuery.ifBlank {
+            _account.value.email.takeIf { it.contains("@") } ?: ""
+        }
+        if (effectiveQuery.isNotBlank()) {
+            loadUserItems(effectiveQuery)
+        }
+        loadFavoritesAndLists()
     }
 
     fun loadUserItems(query: String) {

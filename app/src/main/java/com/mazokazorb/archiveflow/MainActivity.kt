@@ -163,6 +163,7 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                     errorMessage = downloadLookupError,
                     onInputChange = vm::updateDownloadInput,
                     onLookupItem = vm::lookupDownloadItem,
+                    onClearSelection = vm::clearDownloadSelection,
                     onStartDownload = { id, title, files ->
                         vm.startDownload(id, title, files)
                         selectedTab = 2
@@ -171,7 +172,9 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                 2 -> MetricsScreen(
                     activeJobs = activeJobs,
                     historyJobs = historyJobs,
-                    onCancelJob = vm::cancelJob
+                    onCancelJob = vm::cancelJob,
+                    onDeleteHistoryJob = vm::deleteHistoryJob,
+                    onClearHistory = vm::clearHistory
                 )
                 3 -> AccountScreen(
                     account = account,
@@ -183,6 +186,7 @@ private fun ArchiveFlowRoot(vm: MainViewModel = viewModel()) {
                     actionMessage = actionMessage,
                     onClearActionMessage = vm::clearActionMessage,
                     onSearchItems = vm::loadUserItems,
+                    onRefreshAccount = vm::refreshAccountData,
                     onRefreshFavorites = vm::loadFavoritesAndLists,
                     onUploadToExistingItem = { id ->
                         vm.selectExistingItemForUpload(id)

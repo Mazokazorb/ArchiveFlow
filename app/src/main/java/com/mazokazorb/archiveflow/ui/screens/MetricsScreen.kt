@@ -29,13 +29,16 @@ import kotlinx.coroutines.launch
 fun MetricsScreen(
     activeJobs: List<UploadJob>,
     historyJobs: List<UploadJob>,
-    onCancelJob: (String) -> Unit
+    onCancelJob: (String) -> Unit,
+    onDeleteHistoryJob: (String) -> Unit,
+    onClearHistory: () -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var inspectedJob by remember { mutableStateOf<UploadJob?>(null) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     fun copyJobLogs(job: UploadJob) {
         val kind = if (job.direction == TransferDirection.DOWNLOAD) "Download" else "Upload"
@@ -125,12 +128,29 @@ fun MetricsScreen(
             }
 
             item {
-                Text(
-                    text = "Histórico recente",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Histórico recente",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (historyJobs.isNotEmpty()) {
+                        TextButton(
+                            onClick = { showClearConfirm = true },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Limpar tudo")
+                        }
+                    }
+                }
             }
 
             if (historyJobs.isEmpty() && activeJobs.isEmpty()) {
@@ -171,11 +191,37 @@ fun MetricsScreen(
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         },
                         onCopyLogs = { copyJobLogs(job) },
-                        onInspect = { inspectedJob = job }
+                        onInspect = { inspectedJob = job },
+                        onDelete = { onDeleteHistoryJob(job.jobId) }
                     )
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            icon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Limpar todo o histórico?") },
+            text = { Text("Isso removerá todos os registros concluídos, cancelados e com falha desta lista.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearHistory()
+                        showClearConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Limpar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 
     inspectedJob?.let { job ->
@@ -368,7 +414,8 @@ private fun HistoryTransferCard(
     job: UploadJob,
     onOpenUrl: () -> Unit,
     onCopyLogs: () -> Unit,
-    onInspect: () -> Unit
+    onInspect: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val isDownload = job.direction == TransferDirection.DOWNLOAD
     val (statusLabel, statusColor) = when (job.status) {
@@ -445,6 +492,13 @@ private fun HistoryTransferCard(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Abrir")
                     }
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = "Excluir registro",
+                        tint = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }

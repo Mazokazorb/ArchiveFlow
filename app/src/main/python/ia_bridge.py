@@ -5,7 +5,8 @@ import threading
 import time
 import traceback
 import urllib.parse
-from typing import Any, Dict, List
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, List, Set
 
 import internetarchive as ia
 
@@ -128,12 +129,58 @@ def check_identifier_available(config_path: str, identifier: str) -> str:
         return json.dumps({"ok": False, "error": str(exc)})
 
 
+def _deleted_cache_path(config_path: str) -> str:
+    return os.path.join(os.path.dirname(config_path), "deleted_items.json")
+
+
+def _load_deleted_set(config_path: str) -> Set[str]:
+    path = _deleted_cache_path(config_path)
+    if not os.path.exists(path):
+        return set()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, list):
+            return {str(x) for x in data if x}
+    except Exception:
+        pass
+    return set()
+
+
+def _save_deleted_set(config_path: str, items: Set[str]) -> None:
+    path = _deleted_cache_path(config_path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(sorted(items), fh)
+
+
+def _mark_deleted(config_path: str, identifier: str) -> None:
+    deleted = _load_deleted_set(config_path)
+    deleted.add(identifier.strip())
+    _save_deleted_set(config_path, deleted)
+
+
+def _unmark_deleted(config_path: str, identifier: str) -> None:
+    deleted = _load_deleted_set(config_path)
+    ident = identifier.strip()
+    if ident in deleted:
+        deleted.discard(ident)
+        _save_deleted_set(config_path, deleted)
+
+
 def delete_item(config_path: str, identifier: str) -> str:
+    ident = identifier.strip()
     try:
         session = ia.get_session(config_file=config_path)
-        item = session.get_item(identifier.strip())
+        item = session.get_item(ident)
         if not item.exists:
-            return json.dumps({"ok": False, "error": f"Item '{identifier}' não encontrado."})
+            _mark_deleted(config_path, ident)
+            return json.dumps({
+                "ok": True,
+                "identifier": ident,
+                "deleted_files": 0,
+                "already_gone": True,
+            })
 
         deleted_count = 0
         for f in item.get_files():
@@ -142,9 +189,10 @@ def delete_item(config_path: str, identifier: str) -> str:
             f.delete(cascade_delete=True)
             deleted_count += 1
 
+        _mark_deleted(config_path, ident)
         return json.dumps({
             "ok": True,
-            "identifier": identifier.strip(),
+            "identifier": ident,
             "deleted_files": deleted_count,
         })
     except Exception as exc:
@@ -366,6 +414,7 @@ def upload_item(
             tracker["bytes_sent"] = tracker["completed_files_bytes"]
             emit("UPLOADING", f"Arquivo {remote_name} concluído.")
 
+        _unmark_deleted(config_path, identifier)
         emit("COMPLETED", f"Item publicado em archive.org/details/{identifier}")
         return json.dumps({"ok": True, "url": f"https://archive.org/details/{identifier}"})
 
@@ -492,32 +541,87 @@ def download_item_files(
         clear_job_flag(job_id)
 
 
+def _is_item_active(session: Any, ident: str) -> bool:
+    try:
+        url = f"https://archive.org/metadata/{urllib.parse.quote(ident)}"
+        resp = session.get(url, timeout=8)
+        if resp.status_code == 404:
+            return False
+        if resp.status_code == 200:
+            data = resp.json()
+            if not data or not isinstance(data, dict):
+                return False
+            if data.get("is_dark"):
+                return False
+            md = data.get("metadata") or {}
+            if isinstance(md, dict) and str(md.get("noindex", "")).lower() == "true":
+                return False
+            files = data.get("files")
+            if isinstance(files, list):
+                has_user_file = any(
+                    f.get("source") != "metadata"
+                    and not str(f.get("name", "")).endswith(("_meta.xml", "_files.xml", "_meta.sqlite"))
+                    for f in files
+                    if isinstance(f, dict)
+                )
+                if not has_user_file:
+                    return False
+    except Exception:
+        return True
+    return True
+
+
 def fetch_user_items(config_path: str, email_or_query: str) -> str:
     try:
         session = ia.get_session(config_file=config_path)
+        deleted_set = _load_deleted_set(config_path)
         q = email_or_query.strip()
         if "@" in q and ":" not in q:
             query = f'uploader:"{q}"'
         else:
             query = q
+        if "is_dark" not in query.lower():
+            query = f"({query}) AND NOT is_dark:true"
         search = session.search_items(
             query,
-            fields=["identifier", "title", "mediatype", "downloads", "item_size", "publicdate"],
+            fields=["identifier", "title", "mediatype", "downloads", "item_size", "publicdate", "is_dark"],
             sorts=["publicdate desc"],
             params={"rows": 50},
         )
-        items = []
+        candidates = []
         for row in search:
-            items.append({
-                "identifier": row.get("identifier", ""),
-                "title": row.get("title", row.get("identifier", "")),
+            ident = str(row.get("identifier", "") or "").strip()
+            if not ident or ident in deleted_set:
+                continue
+            if str(row.get("is_dark", "")).lower() == "true":
+                continue
+            candidates.append({
+                "identifier": ident,
+                "title": row.get("title", ident),
                 "mediatype": row.get("mediatype", "data"),
                 "downloads": int(row.get("downloads", 0) or 0),
                 "item_size": int(row.get("item_size", 0) or 0),
                 "publicdate": str(row.get("publicdate", "") or "")[:10],
             })
-            if len(items) >= 50:
+            if len(candidates) >= 50:
                 break
+
+        if candidates:
+            active_map: Dict[str, bool] = {}
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                future_map = {
+                    pool.submit(_is_item_active, session, c["identifier"]): c["identifier"]
+                    for c in candidates
+                }
+                for fut, ident in ((f, future_map[f]) for f in future_map):
+                    try:
+                        active_map[ident] = bool(fut.result())
+                    except Exception:
+                        active_map[ident] = True
+            items = [c for c in candidates if active_map.get(c["identifier"], True)]
+        else:
+            items = []
+
         return json.dumps({"ok": True, "items": items})
     except Exception as exc:
         return json.dumps({"ok": False, "error": str(exc), "items": []})

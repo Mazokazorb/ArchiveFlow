@@ -42,9 +42,21 @@ class JobHistoryRepository(context: Context) {
     fun saveJob(job: UploadJob) {
         val current = loadHistory().filterNot { it.jobId == job.jobId }.toMutableList()
         current.add(0, job)
-        val trimmed = current.take(50)
+        persistJobs(current.take(50))
+    }
+
+    fun deleteJob(jobId: String) {
+        val remaining = loadHistory().filterNot { it.jobId == jobId }
+        persistJobs(remaining)
+    }
+
+    fun clearHistory() {
+        prefs.edit().putString("jobs_json", "[]").apply()
+    }
+
+    private fun persistJobs(jobs: List<UploadJob>) {
         val arr = JSONArray()
-        trimmed.forEach { item ->
+        jobs.forEach { item ->
             arr.put(JSONObject().apply {
                 put("jobId", item.jobId)
                 put("identifier", item.identifier)
