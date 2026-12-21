@@ -1,0 +1,5 @@
+-keep class com.chaquo.python.** { *; }
+-dontwarn com.chaquo.python.**
+-keepclassmembers class com.mazokazorb.archiveflow.python.IaEngine$* { *; }
+-keep interface com.mazokazorb.archiveflow.python.IaEngine$ProgressListener { *; }
+-keep interface com.mazokazorb.archiveflow.python.IaEngine$DownloadListener { *; }
